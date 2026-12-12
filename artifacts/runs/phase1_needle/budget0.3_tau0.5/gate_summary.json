@@ -1,0 +1,232 @@
+{
+  "meta": {
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "r": 6,
+    "H_Q": 12,
+    "H_KV": 2,
+    "L": 28,
+    "hardware": "T4x2 [fp16, sdpa, T<=8192]",
+    "torch": "2.11.0+cu128",
+    "python": "3.13.15",
+    "wall_s": 250.7
+  },
+  "config": {
+    "model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "contexts": [
+      2048,
+      4096,
+      8192
+    ],
+    "depths": [
+      0.0,
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ],
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "budget": 0.3,
+    "B": 16,
+    "tau": 0.5,
+    "alpha": 2.0,
+    "n_sink": 4,
+    "windows": [
+      1,
+      16
+    ],
+    "pe_window": 1,
+    "snap_window": 16,
+    "hamilton": false,
+    "h2o": false,
+    "h2o_max_T": 8192,
+    "gen": false,
+    "max_new": 16,
+    "sink_thr": 0.5,
+    "ret_thr": 0.1,
+    "premise_thr": 0.5,
+    "g1_min": 0.8,
+    "g2_min": 0.9,
+    "g3_min": 0.8,
+    "g4_min": 0.8,
+    "g4_full_min": 0.9,
+    "haystack_file": "/kaggle/working/PageEntroKV/data/govreport.txt"
+  },
+  "verdict": "NO-GO / PARTIAL (failed: G3)",
+  "criteria": [
+    {
+      "name": "G1",
+      "description": "retrieval heads sharpen: fraction of depth 25-75% prompts with max_(l,g)(1-eps) >= premise_thr",
+      "value": 1.0,
+      "threshold": 0.8,
+      "passed": true,
+      "median_max_one_minus_eps": 0.9198313656405744
+    },
+    {
+      "name": "G2",
+      "description": "entropy gap: fraction of premise groups (1-eps>=thr) with DeltaH > 0",
+      "value": 1.0,
+      "threshold": 0.9,
+      "passed": true,
+      "n_premise_groups": 91,
+      "frac_dH_pos_all_groups": 0.34656084656084657
+    },
+    {
+      "name": "G3",
+      "description": "strict all-layer needle retention (layer-union) of Page-EntroKV, depth 25-75%",
+      "value": 0.037037037037037035,
+      "threshold": 0.8,
+      "passed": false,
+      "mean_pooling": 0.0,
+      "strict_group_all_pageentro": 0.0,
+      "premise_group_retention_pageentro": 1.0,
+      "premise_group_retention_mean": 1.0
+    }
+  ],
+  "consistency": {
+    "thm3_uor_pooled_exactly_1": true,
+    "cor2_weight_floor_bound_holds": true,
+    "thm1_cor1_bounds_hold": {
+      "lastrow": true,
+      "snapkv": true
+    },
+    "prop4_pur_layer_within_1_HKV": true,
+    "excluded_prompts": 0
+  },
+  "census": {
+    "sink": {
+      "n": 4955,
+      "mean_w_raw": 0.2634448169344015,
+      "mean_w_iso": 0.12862974460510648,
+      "mean_H_raw": 0.6938805196050158,
+      "mean_H_iso": 2.4799325204901157
+    },
+    "retrieval": {
+      "n": 642,
+      "mean_w_raw": 0.15349307195803877,
+      "mean_w_iso": 0.33716831258973673,
+      "mean_H_raw": 1.7677158641869022,
+      "mean_H_iso": 1.7622851766403427
+    },
+    "contextual": {
+      "n": 9523,
+      "mean_w_raw": 0.11719924182431793,
+      "mean_w_iso": 0.17496351557272777,
+      "mean_H_raw": 2.244036601506743,
+      "mean_H_iso": 2.516605101473596
+    },
+    "sink_to_context_weight_ratio_raw": 2.2478372115180254,
+    "sink_to_context_weight_ratio_iso": 0.7351803842306681
+  },
+  "by_depth": {
+    "0.0": {
+      "n": 9,
+      "max_one_minus_eps": 0.9094876839136856,
+      "strict_union_pageentro": 0.1111111111111111,
+      "any_layer_pageentro": 1.0,
+      "strict_union_mean": 0.2222222222222222,
+      "any_layer_mean": 1.0,
+      "strict_union_max": 0.1111111111111111,
+      "any_layer_max": 1.0,
+      "strict_union_streaming": 0.0,
+      "any_layer_streaming": 0.0
+    },
+    "0.25": {
+      "n": 9,
+      "max_one_minus_eps": 0.8561531860820911,
+      "strict_union_pageentro": 0.0,
+      "any_layer_pageentro": 1.0,
+      "strict_union_mean": 0.0,
+      "any_layer_mean": 1.0,
+      "strict_union_max": 0.0,
+      "any_layer_max": 1.0,
+      "strict_union_streaming": 0.0,
+      "any_layer_streaming": 0.0
+    },
+    "0.5": {
+      "n": 9,
+      "max_one_minus_eps": 0.9075463465680842,
+      "strict_union_pageentro": 0.0,
+      "any_layer_pageentro": 1.0,
+      "strict_union_mean": 0.0,
+      "any_layer_mean": 1.0,
+      "strict_union_max": 0.0,
+      "any_layer_max": 1.0,
+      "strict_union_streaming": 0.0,
+      "any_layer_streaming": 0.0
+    },
+    "0.75": {
+      "n": 9,
+      "max_one_minus_eps": 0.9453595819836329,
+      "strict_union_pageentro": 0.1111111111111111,
+      "any_layer_pageentro": 1.0,
+      "strict_union_mean": 0.0,
+      "any_layer_mean": 1.0,
+      "strict_union_max": 0.0,
+      "any_layer_max": 1.0,
+      "strict_union_streaming": 1.0,
+      "any_layer_streaming": 1.0
+    },
+    "1.0": {
+      "n": 9,
+      "max_one_minus_eps": 0.9651812252294982,
+      "strict_union_pageentro": 1.0,
+      "any_layer_pageentro": 1.0,
+      "strict_union_mean": 1.0,
+      "any_layer_mean": 1.0,
+      "strict_union_max": 1.0,
+      "any_layer_max": 1.0,
+      "strict_union_streaming": 1.0,
+      "any_layer_streaming": 1.0
+    }
+  },
+  "structural_replay": {
+    "lastrow": {
+      "mean_uor": 1.922559607419966,
+      "max_uor": 2.6540032679738563,
+      "frac_uor_ge2": 0.351984126984127,
+      "cert1": 0,
+      "certT": 0,
+      "mean_D": 0.516581633071662,
+      "n_cells": 2520
+    },
+    "snapkv": {
+      "mean_uor": 1.8490915298868087,
+      "max_uor": 2.3116776315789473,
+      "frac_uor_ge2": 0.2257936507936508,
+      "cert1": 0,
+      "certT": 0,
+      "mean_D": 0.4863616465199779,
+      "n_cells": 2520
+    }
+  },
+  "page_union": {
+    "pageentro": {
+      "pur_layer_mean": 1.4051450794742848,
+      "pur_engine_mean": 3.2589496617360396,
+      "retained_fraction_if_block_table_shared_by_all_layers": 0.9696180555555556
+    },
+    "mean": {
+      "pur_layer_mean": 1.346742605424236,
+      "pur_engine_mean": 3.1902190115812408,
+      "retained_fraction_if_block_table_shared_by_all_layers": 0.9491753472222222
+    },
+    "max": {
+      "pur_layer_mean": 1.372329107081429,
+      "pur_engine_mean": 3.2244887818675227,
+      "retained_fraction_if_block_table_shared_by_all_layers": 0.959375
+    },
+    "streaming": {
+      "pur_layer_mean": 1.0,
+      "pur_engine_mean": 1.0,
+      "retained_fraction_if_block_table_shared_by_all_layers": 0.2975260416666667
+    }
+  },
+  "n_prompts": 45,
+  "n_gate_prompts": 27,
+  "excluded_prompts": 0,
+  "excluded": []
+}
