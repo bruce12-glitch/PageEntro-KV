@@ -1,0 +1,6 @@
+﻿.venv/
+.hf_dgx_token
+hf_cache/
+results/
+*.jsonl
+__pycache__/
