@@ -4,6 +4,9 @@ from math import exp,log,isclose
 import csv
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+LOGS = ROOT / 'logs'
+
 def check_union(sets,T,k):
     r=len(sets)
     u=len(frozenset.union(*sets))/k
@@ -30,7 +33,7 @@ for T in range(1,7):
                 check_union(sets,T,k)
                 n+=1
 print("Theorem 1, exhaustive unordered set families with repetition:",n)
-for f in sorted(Path('.').glob('*-group_rows.csv')):
+for f in sorted((LOGS / 'structural').glob('*-group_rows.csv')):
     rows=list(csv.DictReader(f.open()))
     for x in rows:
         for m in ('lastrow','snapkv'):
