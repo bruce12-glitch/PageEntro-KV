@@ -1,0 +1,368 @@
+\documentclass[10pt]{article}
+\usepackage{tmlr}
+\usepackage{amsmath,amssymb,amsthm,graphicx,booktabs}
+\newtheorem{theorem}{Theorem}
+\newtheorem{corollary}{Corollary}
+\newcommand{\pe}{Page-EntroKV}
+\newcommand{\U}{\mathrm{UOR}}
+\title{Page-EntroKV: When Does Grouped Attention\\Translate a Cache Budget into Memory Savings?}
+\author{Anonymous}
+\begin{document}
+\maketitle
+\begin{abstract}
+Query heads that share keys and values can disagree about which tokens to keep. A union of their selections preserves every request but can exceed a nominal cache budget. We bound this excess using pairwise overlap and study \pe{}, which pools head scores within each key--value group before selecting whole pages. The method gives each group an exact page quota. Whether this saves physical memory depends on which groups and layers must share page indices. At a 20\% target on Qwen2.5-7B, a final-query replay selected 2.17 times the token quota on average under independent selection. Group pooling removed this excess, yet a single page set shared across all layers and groups would retain 98.35\% of pages. In a Transformers implementation with independent gathers, the cache payload fell by about 80\%. On an H200, total time fell by 6.7\% for four 32,160-position sequences and 512 decode steps, but rose by 6.0\% for a single sequence. Across 300 LongBench examples, the method scored 44.39 at 20\% retention versus 47.57 with a full cache. Entropy weighting showed no consistent advantage over simpler pooling. We give sufficient conditions for retaining a retrieval page and examine why those conditions do not guarantee answer quality.
+\end{abstract}
+
+\section{Introduction}
+A query head can rank past tokens independently, but the keys and values it reads often belong to several heads. Consider four heads sharing a cache. Each requests 100 tokens from a long prompt. If their lists coincide, 100 positions suffice. If the lists are disjoint, preserving every request needs 400 positions. A second decision arises after grouping: if a physical block holds several groups, the allocator can free it only when every resident group releases it. These two unions have different causes and require different measurements.
+
+Grouped-query attention (GQA) reduces the number of key--value (KV) heads \citep{ainslie}. PagedAttention manages KV storage in blocks \citep{kwon}. Combining them motivates three questions. How much can independent selection exceed a budget? Which signals should decide a shared selection? When do fewer selected positions reduce storage and elapsed time?
+
+We study these questions with a fixed page quota and an explicit model of sharing. We relate token overlap to classical union bounds, then analyze a score based on the concentration of attention outside the first four positions. Our experiments distinguish four quantities: selected tokens, pages required under different sharing rules, bytes occupied by compact KV tensors, and elapsed time including selection. A gain in one does not imply a gain in the others.
+
+\section{Related work}
+\citet{li} use an observation window to identify prompt positions for retention. \citet{feng} adapt capacity across heads, and \citet{gao} use entropy for dynamic budget allocation. Here the quota stays fixed and entropy affects the ranking within a group. Attention sinks motivate treating early positions separately \citep{xiao}. We exclude them when estimating concentration and keep their original scores in the final ranking. This choice lets an early position compete for a page.
+
+\citet{rehg} study paged compression with variable rates per attention head. Our contribution is an analysis of how disagreement propagates through two levels of sharing, together with a controlled comparison of ranking policies at matched payload. We make no claim of priority for pooling, entropy scoring, or paged storage individually. Our timing experiments use dense tensors gathered at page boundaries. A serving implementation would also need to manage page ownership, scheduling and concurrent requests.
+
+\section{From head disagreement to storage}
+Let $T$ be the number of eligible prompt positions in one layer. Each physical KV group serves $r=H_Q/H_{\rm KV}$ query heads. For a fixed query vector $q_i$, head $i$ uses the key matrix $K_g$ of its group and assigns probabilities
+\[
+ A_i=\operatorname{softmax}(q_iK_g^\top/\sqrt d).
+\]
+We use $A_i$ also for an average over queries, restricted and renormalized to the eligible positions. Each head's top $k$ indices form a set $S_i$, with ties resolved by index. Define
+\[
+ U=\bigcup_{i=1}^r S_i,\qquad \U=|U|/k,\qquad
+ J_{ij}=\frac{|S_i\cap S_j|}{|S_i\cup S_j|},\qquad
+ w_{ij}=\frac{2J_{ij}}{1+J_{ij}}=\frac{|S_i\cap S_j|}{k}.
+\]
+This replay asks how many distinct positions would be needed to honor all requests. A policy can instead enforce a hard cap by declining some requests.
+
+\begin{theorem}[Overlap bounds]\label{th:union}
+For $r\ge2$, $1\le k\le T$, let $\bar J$ be the mean over unordered pairs and $\mathcal T$ a maximum-weight spanning tree with weights $w_{ij}$. Then
+\begin{equation}
+ \frac{r(1+\bar J)}{1+(2r-1)\bar J}
+ \ \le\ \frac{r^2}{r+2\sum_{i<j}w_{ij}}
+ \ \le\ \U\ \le\
+ \min\left\{\frac{T}{k},\,r-\sum_{ij\in\mathcal T}w_{ij}\right\}.
+ \label{eq:union}
+\end{equation}
+\end{theorem}
+\begin{proof}
+For $t\in U$ write $m_t=\sum_i{\bf1}\{t\in S_i\}$. Counting memberships and pairs gives $\sum m_t=rk$ and $\sum m_t^2=k(r+2\sum_{i<j}w_{ij})$. Cauchy--Schwarz gives the middle lower bound. The function $2x/(1+x)$ has second derivative $-4/(1+x)^3$, so averaging it over pairs gives at most $2\bar J/(1+\bar J)$. Substitution yields the first inequality. For the upper bound, visit a rooted tree with parents first. Each child adds at most $k-|S_i\cap S_{\mathrm{parent}(i)}|$ new positions. Maximizing the sum of tree overlaps gives the strongest such bound \citep{hunter}. The union is contained in $T$ positions.
+\end{proof}
+
+For $r=2$, inclusion--exclusion gives $\U=2/(1+J_{12})$, matching the tree upper bound. The lower bound can still be strict. If two size-three sets share two elements, then $J_{12}=1/2$, the lower bound is $6/5$, and $\U=4/3$. Identical sets attain one, and disjoint sets attain $r$ when $T\ge rk$. These examples establish endpoint sharpness. The bounds can be loose at intermediate overlaps. In particular, the lower bound loses information about variation in multiplicity. A large observed union need not have a large lower certificate.
+
+\subsection{Page quotas and the second union}
+Divide the eligible prefix into $M=T/B$ complete pages of $B$ tokens. Our experiments align $T$ to a page boundary. For target fraction $\rho$, take $K=\max(1,\lfloor \rho M\rfloor)$ for $0<\rho\le1$. Thus $K$ is exact, whereas $K/M$ can differ from $\rho$. Given a group score $v_g$, rank pages by
+\begin{equation}
+ I_g(b)=\max_{t\in b}v_g(t),\qquad
+ \mathcal P_{\ell g}=\operatorname{TopK}_{b} I_g(b).
+ \label{eq:page}
+\end{equation}
+All siblings use the same $K$ pages and hence have union ratio one for $k=KB$. This identity holds for any shared ranking. It says nothing about how many independently preferred positions survive.
+
+If $s$ group--layer pairs share a common index set and each requests $K$ pages, the minimal common set that preserves all requests obeys
+\begin{equation}
+ K\le\left|\bigcup_{a=1}^{s}\mathcal P_a\right|\le\min(M,sK).
+ \label{eq:share}
+\end{equation}
+The largest constituent gives the lower bound and counting all requests gives the upper bound. For instance, if two groups need pages $\{1,2\}$ and $\{2,3\}$, separate gathers store four group pages. A block holding both groups must retain three blocks, or six group pages. A single group quota does not remove this cost.
+
+For $L$ layers, $G$ KV groups, head dimension $d$, and $b$ bytes per element, an independent compact representation stores $2bLGdKB$ bytes of prefix KV per sequence. A shared index set per layer replaces $LK$ by $\sum_\ell|\cup_g\mathcal P_{\ell g}|$. One index set for the entire model replaces $K$ by $|\cup_{\ell,g}\mathcal P_{\ell g}|$. These expressions omit metadata, the final query and new tokens. They describe alternative layouts without assuming a particular allocator.
+
+\section{Which pages should a group keep?}
+Let $S$ be an initial sink set of size $s_0$, $N=T-s_0>0$, and $p_i=\sum_{t\in S}A_i(t)$. For $p_i<1$, put $R_i(t)=A_i(t)/(1-p_i)$ outside $S$. Define
+\begin{equation}
+ H_i=-\log\sum_{t\notin S}R_i(t)^2,\qquad
+ a_i=\frac{\exp(-H_i/\tau)}{\sum_j\exp(-H_j/\tau)},\qquad
+ v_g(t)=\sum_{i\in g}a_i A_i(t).
+ \label{eq:pool}
+\end{equation}
+The denominator ranges over siblings, $\tau>0$, and logarithms are natural. Set $H_i=+\infty$ for an empty residual and use uniform weights if all residuals are empty. Equation~\eqref{eq:pool} weights the original distributions. Removing sinks from the final scores would define a different policy. We use $s_0=4$, $\tau=0.5$, and $B=16$ unless stated otherwise. With these settings, the unnormalized weight equals the square of the residual collision probability.
+
+\begin{theorem}[Effect of isolating sinks]\label{th:sink}
+Fix $s_0\ge1$, $0<\delta<1$ and $\tau>0$. A head placing $1-\delta$ on $S$ and the rest uniformly over $N$ locations has $H_i=\log N$ and factor $N^{-1/\tau}$. A head placing mass $u>0$ on one location outside $S$ has factor at least $u^{2/\tau}$. For fixed order $\alpha>0$, the raw R\'enyi entropy of the first head satisfies
+\[
+ H_\alpha(A_i)
+ \begin{cases}
+ \le \log s_0-\frac{\alpha}{\alpha-1}\log(1-\delta),&\alpha>1,\\
+ =-\sum_{t\in S}A_i(t)\log A_i(t)+\delta\log(N/\delta),&\alpha=1,\\
+ \ge \log N+\frac{\alpha}{1-\alpha}\log\delta,&0<\alpha<1 .
+ \end{cases}
+\]
+\end{theorem}
+\begin{proof}
+The residual is uniform in the first case. In the second, renormalization can only increase the selected coordinate, so its squared value contributes at least $u^2$. For $\alpha\ne1$, divide the logarithm of the power sum by $1-\alpha$. When $\alpha>1$, convexity bounds the sink contribution below by $s_0^{1-\alpha}(1-\delta)^\alpha$ and the denominator is negative. For $\alpha<1$ keep only the tail contribution $\delta^\alpha N^{1-\alpha}$. At order one, expand Shannon entropy directly with $0\log0=0$.
+\end{proof}
+The first raw entropy stays bounded for $\alpha>1$ while the other two grow for fixed $\delta$ as $N$ increases. A head with a concentrated residual can still receive high weight even when $p_i$ is close to one. The result concerns the shape of the residual, not the semantic value of the head.
+
+\begin{theorem}[Mass on a specialized position]\label{th:mass}
+Fix $r,\tau,u$ and a position $t^*\notin S$. Suppose one head assigns $u=1-\epsilon>1/2$ to $t^*$ and has $H_*\le\eta$. Each other head either has empty residual or satisfies $H_j\ge\log N-c_j$, where $\eta,c_j$ are fixed as $N$ grows. With $C=e^{-\eta/\tau}$ and $D=N^{-1/\tau}\sum_{j\ne *}e^{c_j/\tau}$ (take $c_j=0$ for empty residuals),
+\[
+ \frac{uC}{C+D}\le v_g(t^*)\le u+(1-u)\frac{D}{C+D},\quad
+ \frac ur\le\frac1r\sum_i A_i(t^*)\le\frac ur+\frac{\sum_{j\ne *}e^{c_j/2}}{r\sqrt N}.
+\]
+Consequently the two scores converge to $u$ and $u/r$, respectively.
+\end{theorem}
+\begin{proof}
+The distinguished head has weight at least $C/(C+D)$ by bounding each exponential separately. The remaining mass at $t^*$ lies between zero and $1-a_*$. For every nonempty sibling, $A_j(t^*)\le\|R_j\|_2=e^{-H_j/2}\le e^{c_j/2}/\sqrt N$. Empty siblings contribute zero. Sum these bounds and use $D\to0$.
+\end{proof}
+
+\begin{corollary}[Page survival]\label{cor:page}
+If $uC/(C+D)>1/(K+1)$, the page of $t^*$ survives selection. If the bound exceeds $1/2$, that page ranks first.
+\end{corollary}
+\begin{proof}
+Omission would require $K$ other disjoint pages with maxima at least $v_g(t^*)$. Including $t^*$ gives $K+1$ distinct positions whose masses would sum to more than one. The rank-one claim follows by the same argument with $K=1$.
+\end{proof}
+The strict inequality handles ties. A smaller mean score need not cause eviction. For example, let the distinguished head spread its remaining mass uniformly over other nonsink positions, and let every sibling be uniform outside $S$ with zero sink mass. The mean still ranks $t^*$ first for $N\ge2$. Conversely, siblings may put most of their mass on the same sink while keeping uniform residuals. That sink can outrank $t^*$ under mean pooling. Thus a difference in mass alone does not establish a difference in recall. A multi-token answer, a second specialized sibling or propagation through many layers requires separate analysis.
+
+\section{Experimental design}
+\paragraph{Models and implementation.}
+We use the instruction-tuned Qwen2.5-1.5B, Qwen2.5-7B and Llama-3.1-8B checkpoints \citep{qwen,llama}. Our primary model is Qwen2.5-7B. The prototype uses PyTorch 2.8.0, Transformers 4.57.3, BF16 model weights and greedy generation. The observation window ends at the final prompt query. We average causal attention probabilities over $W$ rows, discard the final query's own key and renormalize. The default $W=1$ uses the last row. We evaluate concentration in float64 using a log sum of powers. The implementation floors the residual denominator at $10^{-12}$ and assigns an empty order-two power sum entropy $-\log(10^{-12})$. This is a finite approximation to Theorem~\ref{th:mass}. Residuals below the floor are outside the exact normalization argument.
+
+For quality evaluation, hooks capture keys after rotary encoding and the corresponding values from a full pass. Each group gathers selected positions in chronological order into a dense cache. We then replay the last query against the retained prefix and generate greedily, using original rotary positions and compact cache offsets. The selection is static and generated tokens accumulate. Prefill still processes the entire prompt. Hidden states formed before eviction can carry information from discarded positions.
+
+\paragraph{Structural replay.}
+For each Qwen model, we vary two context lengths, five target depths (0, 25, 50, 75 and 100\%) and two seeds. We insert a six-digit vault code into text from LongBench government reports and ask for the code. At a 20\% budget, we replay independent token top-$KB$ selection using the last row and a 32-row average. These replays isolate disagreement before page rounding. Separately, we union the actual page selections from Equation~\eqref{eq:page} across groups in each layer and across the entire model. The comparison assumes that shared blocks must honor every selection. It is a counterfactual accounting exercise.
+
+\paragraph{Task evaluation.}
+We use 20 examples per task from 15 English LongBench tasks \citep{bai}, sampled without replacement using a deterministic task-specific shuffle. We keep up to 8,192 eligible tokens plus the final query. We retain the two ends of overlong prompts and align prefixes to complete pages. For 172 of 300 inputs, truncation removed more than the 15 tokens that alignment alone could discard. The full-cache control always sees the same truncated input. Full-cache scores therefore do not measure performance on the original untruncated benchmark.
+
+At 5, 10, 20 and 40\% target retention we compare Equation~\eqref{eq:pool} with the arithmetic mean and coordinatewise maximum across siblings. All three use the same block maximum and quota. We reuse the L40S full-cache and 20\% runs and evaluate the other budgets on H200, verifying token hashes. Hardware therefore varies across budgets. We score predictions using the task metrics and average over tasks with equal weight. We report paired percentile intervals from 20,000 bootstrap samples, resampling examples within each fixed task, with seed 42. These pointwise intervals describe uncertainty over examples, without adjustment for multiple comparisons or variation across tasks, hardware or training runs.
+
+\paragraph{Reference policies and independent examples.}
+We first compare against token selectors on 60 of the 300 examples, ten each from six tasks. Our SnapKV-GQA adaptation averages the 32 preceding attention rows within each group, smooths history scores with width-seven max pooling and reserves the last 32 tokens. Our adaptive variant interpolates each uniform history quota with the count from a global top set, giving the global count weight 0.2 and rounding to preserve total capacity. It uses a separate decoder for unequal group lengths. A static streaming control retains the first four tokens and fills the remaining quota from the end. These are reference implementations, not official serving kernels. They match token counts but differ in granularity, scoring windows and position protection.
+
+After inspecting a further 18-example pilot, we compare the default and 32-row variants on 30 fresh examples, five per task, with the same task and example indices on both model families. We exclude the previous 300 examples and the pilot, require at least 960 eligible tokens, and use a new deterministic shuffle. We compare both windows without forced recent pages and include a 32-row mean control. We treat this comparison as exploratory given the small sample and the earlier inspection of alternative methods.
+
+\section{Results}
+\subsection{A group quota can coexist with an almost full shared cache}
+\begin{table}[ht]
+\centering
+\caption{Replay at a 20\% target on L40S. Each cell is one prompt, layer and KV group. The next two columns give mean token union ratios. Layer expansion divides the union of group page sets by $K$ within each layer. Shared fraction is the fraction of all pages requested anywhere in the model.}
+\label{tab:storage}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Qwen2.5 & $r$ & Cells & Last row & 32 rows & Layer expansion & Shared fraction\\
+\midrule
+1.5B & 6 & 1,120 & 2.143 & 2.026 & 1.497 & 92.07\%\\
+7B & 7 & 2,240 & 2.170 & 2.078 & 2.087 & 98.35\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+Both models have 28 layers. The 1.5B model has two KV groups and uses lengths 8,192 and 16,384. The 7B model has four groups and uses lengths 4,096 and 8,192. The mean-Jaccard lower bound in Theorem~\ref{th:union} held in every replay cell for both windows. Pairwise matrices were not logged, so we check the tree bound separately in Appendix~\ref{app:checks}. On the 7B model the last-row union was at least twice the nominal token quota in 67.5\% of cells. The pooled token replay had ratio one throughout, as required by construction. Cells share prompts and are descriptive observations.
+
+Table~\ref{tab:storage} shows why the group result cannot be applied directly to a serving allocator. A single common set on the 7B model would release only 1.65\% of pages. A static policy with identical positions across all groups and layers retained 19.92\% of pages in this replay. Its smaller union comes at a potential quality cost. A system seeking both content-specific selection and predictable storage must support independent placement, repack the data, or constrain the groups to agree.
+
+\subsection{Quality at matched page budgets}
+\begin{table}[ht]
+\centering
+\caption{Qwen2.5-7B on 300 examples. Realized retention is the mean prefix fraction after rounding. Higher scores are better. The final column is the paired difference from mean pooling with a pointwise 95\% interval. The full-cache score is 47.57.}
+\label{tab:quality}
+\small
+\begin{tabular}{rrrrrl}
+\toprule
+Target & Realized & \pe{} & Mean & Max & Difference from mean\\
+\midrule
+5\% & 4.83\% & 39.43 & 41.34 & 40.60 & $-1.92\;[-3.63,-0.28]$\\
+10\% & 9.88\% & 42.15 & 42.09 & 42.04 & $+0.05\;[-1.37,1.52]$\\
+20\% & 19.87\% & 44.39 & 44.09 & 44.50 & $+0.30\;[-0.70,1.45]$\\
+40\% & 39.83\% & 45.76 & 46.57 & 46.63 & $-0.81\;[-1.78,-0.07]$\\
+\bottomrule
+\end{tabular}
+\end{table}
+All methods improved as the budget increased (Table~\ref{tab:quality}). At 20\%, \pe{} lost 3.18 points relative to the full cache (95\% interval $[-4.98,-1.46]$). Its difference from max pooling was $-0.11$ points $[-1.23,1.05]$. At 5\%, mean pooling outscored \pe{} on 82 examples, tied on 168, and scored lower on 50. The largest compression ratio therefore gives the clearest reason to question whether a sharp attention distribution identifies useful context.
+
+\paragraph{Sink isolation changes weights more reliably than answers.}
+On 60 examples from HotpotQA, MultiFieldQA-en and Qasper we classify a head observation as sink-heavy when at least half its mass lies on the first four positions. Among 47,040 observations, 14,121 met this criterion. The ratio of mean weights for sink-heavy versus other observations fell from 2.61 to 0.84 after isolation. In the paired H200 replay at 20\%, the isolated method scored 50.61 versus 53.05 for raw entropy, a difference of $-2.44$ points $[-4.57,-0.61]$. The weighting rule behaved as intended on average, but this change did not improve the sampled answers.
+
+\paragraph{Baseline rankings vary across samples.}
+On the initial six-task subset at 20\%, full KV scored 55.35, \pe{} 51.53, SnapKV-GQA 54.53, adaptive SnapKV-GQA 55.03 and static streaming 33.73. The paired differences from the two SnapKV variants were $-3.00$ and $-3.50$ points. Qasper alone contributed $-18.89/6$ points to the first difference. This concentration matters when interpreting the reversed ordering on the fresh sample.
+
+\begin{table}[ht]
+\centering
+\caption{Fresh validation on the same 30 examples per model. E1 denotes the original \pe{} scoring rule, E32 its 32-row variant, and M32 mean pooling over the longer window. Snap and Ada denote the two token-based reference policies. The adaptive decoder was evaluated only on Qwen.}
+\label{tab:validation}
+\small
+\begin{tabular}{llrrrrrr}
+\toprule
+Model & Target & Full & E1 & E32 & M32 & Snap & Ada\\
+\midrule
+Qwen2.5-7B & 5\% &55.65&47.10&48.04&47.96&43.22&41.88\\
+ &20\% &55.65&51.02&48.78&49.63&45.91&46.51\\
+Llama-3.1-8B &5\% &61.06&54.15&49.89&49.17&47.27&---\\
+ &20\% &61.06&58.92&54.28&61.28&57.06&---\\
+\bottomrule
+\end{tabular}
+\end{table}
+On the pilot's 12 inspected test examples, increasing the window from one to 32 rows raised the Qwen score by 8.71 points at 5\%. The gain shrank to 0.94 on fresh data (Table~\ref{tab:validation}). On Llama the longer window lost 4.26 points at 5\%. All four paired intervals comparing E1 and E32 include zero. The E1 advantage over SnapKV-GQA at 5\% was 3.88 points $[0.58,7.90]$ on Qwen and 6.88 $[-0.47,14.83]$ on Llama. The Llama mean control slightly exceeds the full-cache sample average at 20\%. With five examples per task, these differences cannot establish a general ranking.
+
+\subsection{Keeping a page and producing an answer are different events}
+We test Qwen2.5-7B on two seeds at five insertion depths. For the central three depths we count a structural success only if the union of groups in \emph{every} layer covers all positions of the inserted code. We count a functional success if the code appears within 16 generated tokens after removing whitespace and commas. Table~\ref{tab:needle} uses a 20\% target. The longer contexts use static YaRN with factor four \citep{yarn}, so comparisons across the native and extended ranges also change positional scaling.
+
+\begin{table}[ht]
+\centering
+\caption{Central-depth passcode results. Strict counts refer to \pe{} page coverage. Other columns count generated answers containing the code. The final row fails even with full KV.}
+\label{tab:needle}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Eligible positions & Strict & Full & \pe{} & Mean & Max\\
+\midrule
+16,384 and 32,736 & 0/12 &12/12&12/12&12/12&12/12\\
+65,536 &0/6 &6/6&3/6&2/6&2/6\\
+131,040 &0/6 &0/6&0/6&0/6&0/6\\
+\bottomrule
+\end{tabular}
+\end{table}
+At native lengths, perfect functional recall coexisted with zero strict coverage. This is compatible with information being available in a subset of layers or in representations computed before compaction. The experiment does not identify the causal path. At 131,040 positions, failure of the full-cache control prevents attributing the errors to compression. No observation here verifies the asymptotic sibling assumptions of Theorem~\ref{th:mass}.
+
+In a separate page-size check, all 13 conditions, including full KV and page sizes 8, 16, 32 and 64, achieved perfect functional recall on six prompts at each of 8,192 and 16,384 positions. This ceiling prevents selection of a preferred page size from recall. A harder test asked for one or two named codes among three distractors. At 20\%, the 7B model recovered the required codes in 23 of 24 cases with either entropy or mean pooling and in 24 of 24 with full KV. The 1.5B full-cache control failed all 16 cases in its separate configuration.
+
+\section{When does compaction repay its cost?}
+We measured Qwen2.5-7B on NVIDIA H200 GPUs. Each context length ran on one GPU. We used fixed prompts with different seeds within each batch, a four-step warm-up per method and batch, and three paired repetitions with alternating order. We synchronized CUDA at timing boundaries. The throughput denominator covers decode only and the numerator counts tokens across the batch. Total time adds the measured preparation interval to decode time. It excludes model loading, logging and request scheduling.
+
+Unlike the quality harness, this timing harness produces the first token using a full prefill, retains the final query, and compacts the earlier prefix before the timed decode loop. This includes the cost of recomputing query and key projections in capture hooks, scoring, and gathering. The loop ignores end-of-sequence and records cumulative measurements after 64, 128, 256 and 512 steps. These are four checkpoints of each trial, not independent repetitions. We compare medians of three runs per method.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{tradeoffs.pdf}
+\caption{Quality and elapsed time measure different trade-offs. Left, scores rise with retained capacity but the pooling curves cross. Right, at fixed 20\% retention and 32,160 positions, points above zero mean less total time than full KV. At batches two and four the first positive checkpoint is 256 steps.}
+\label{fig:trade}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{H200 medians after 512 decode steps. Throughput is aggregate tokens/s. Time saved is $100(1-t_{\rm PE}/t_{\rm full})$. Negative values indicate slower execution.}
+\label{tab:speed}
+\small
+\begin{tabular}{rrrrrrr}
+\toprule
+Prefix & Batch & Full tok/s & PE tok/s & Full (s) & PE (s) & Time saved\\
+\midrule
+16,384 &1&67.95&68.14&8.090&8.125&$-0.43\%$\\
+16,384 &2&134.30&134.78&8.723&8.825&$-1.17\%$\\
+16,384 &4&263.35&270.07&9.991&10.037&$-0.46\%$\\
+32,160 &1&67.31&63.81&8.986&9.522&$-5.96\%$\\
+32,160 &2&126.99&138.78&10.858&10.371&$+4.49\%$\\
+32,160 &4&212.34&248.68&15.222&14.203&$+6.70\%$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At 32,160 positions and batch four, stored KV immediately after preparation fell from 7,035.22 to 1,407.22 MiB. Peak allocated memory rose from 38.16 to 38.54 GiB because the full prefill and temporary tensors were still required. The time to a ready cache increased from 5.575 to 5.979 seconds. Decode throughput improved by 17.1\%, yielding 6.7\% less total time at 512 steps (Table~\ref{tab:speed}). At 64 steps, total time increased by 3.34\% in the same configuration. At 16,384 positions, none of the measured batch sizes repaid the preparation cost by 512 steps.
+
+\section{Limitations and implications}
+The empirical evidence separates a budget property from a ranking hypothesis. Shared selection enforces the quota for every scoring rule. Entropy can favor an informative head under the stated assumptions, but it can also favor a head concentrated on an irrelevant detail. The task results provide no basis for a universal entropy advantage. A comparison of two selected sets is also insufficient to predict answer quality once generation diverges.
+
+We observed sensitivity to the evaluation path. On the 60 repeated inputs, the initial budget run and the baseline replay differed in 10 full-cache strings and 19 \pe{} strings. Scores changed on three and six examples respectively. The corresponding mean scores moved by 0.54 and 1.04 points in absolute terms. This comparison changes hardware and evaluation code together. We use within-run contrasts and do not interpret small cross-run differences as algorithmic effects.
+
+The measured tensors use independent compact storage. We did not implement native vLLM eviction, continuous batching or a service scheduler. The throughput measurements cover a single model, a small set of prompts, three repetitions and fixed generation lengths. They do not establish increased server capacity. The long-context retrieval results also show why aggressive eviction should be evaluated on rare evidence before use in applications where omission can mislead users. Retaining more context or falling back to full KV is appropriate when evidence is critical and memory permits.
+
+\section{Conclusion}
+A KV budget has to specify who shares a decision. Pooling within a group makes the local quota predictable. Sharing the resulting pages across the entire model can erase nearly all of that saving. Independent gathers realize a smaller payload, but whether they save time depends on batch size and decode length. For these models, the evidence for a general benefit from entropy weighting is weaker than the evidence for these structural and systems effects.
+
+
+\begin{thebibliography}{99}
+\bibitem[Ainslie et~al.(2023)]{ainslie}
+Joshua Ainslie, James Lee-Thorp, Michiel de Jong, Yury Zemlyanskiy, Federico Lebr\'on, and Sumit Sanghai.
+GQA: Training generalized multi-query transformer models from multi-head checkpoints. \emph{EMNLP}, 2023. doi:10.18653/v1/2023.emnlp-main.298.
+
+\bibitem[Bai et~al.(2023)]{bai}
+Yushi Bai, Xin Lv, Jiajie Zhang, Hongchang Lyu, Jiankai Tang, Zhidian Huang, Zhengxiao Du, Xiao Liu, Aohan Zeng, Lei Hou, Yuxiao Dong, Jie Tang, and Juanzi Li.
+LongBench: A bilingual, multitask benchmark for long context understanding. arXiv:2308.14508, 2023.
+
+\bibitem[Feng et~al.(2024)]{feng}
+Yuan Feng, Junlin Lv, Yukun Cao, Xike Xie, and S. Kevin Zhou.
+Ada-KV: Optimizing KV cache eviction by adaptive budget allocation for efficient LLM inference. arXiv:2407.11550, 2024.
+
+\bibitem[Gao et~al.(2026)]{gao}
+Wenhao Gao, Haoran Cao, Yueyan Li, Yonggao Xiao, Caixia Yuan, and Xiaojie Wang.
+EntroKV: Entropy-guided dynamic budget allocation for KV-cache compression. \emph{ICML}, PMLR 306, pp.~32994--33018, 2026.
+
+\bibitem[Grattafiori et~al.(2024)]{llama}
+Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, et~al.
+The Llama 3 herd of models. arXiv:2407.21783, 2024.
+
+\bibitem[Hunter(1976)]{hunter}
+David Hunter. An upper bound for the probability of a union. \emph{Journal of Applied Probability}, 13(3):597--603, 1976.
+
+\bibitem[Kwon et~al.(2023)]{kwon}
+Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica.
+Efficient memory management for large language model serving with PagedAttention. \emph{SOSP}, 2023. arXiv:2309.06180.
+
+\bibitem[Li et~al.(2024)]{li}
+Yuhong Li, Yingbing Huang, Bowen Yang, Bharat Venkitesh, Acyr Locatelli, Hanchen Ye, Tianle Cai, Patrick Lewis, and Deming Chen.
+SnapKV: LLM knows what you are looking for before generation. arXiv:2404.14469, 2024.
+
+\bibitem[Peng et~al.(2023)]{yarn}
+Bowen Peng, Jeffrey Quesnelle, Honglu Fan, and Enrico Shippole.
+YaRN: Efficient context window extension of large language models. arXiv:2309.00071, 2023.
+
+\bibitem[Rehg(2024)]{rehg}
+Isaac Rehg. KV-Compress: Paged KV-cache compression with variable compression rates per attention head. arXiv:2410.00161, 2024.
+
+\bibitem[Xiao et~al.(2023)]{xiao}
+Guangxuan Xiao, Yuandong Tian, Beidi Chen, Song Han, and Mike Lewis.
+Efficient streaming language models with attention sinks. arXiv:2309.17453, 2023.
+
+\bibitem[Yang et~al.(2024)]{qwen}
+An Yang, Baosong Yang, Beichen Zhang, et~al. Qwen2.5 technical report. arXiv:2412.15115, 2024.
+\end{thebibliography}
+
+\appendix
+\section{Reproduction details}
+\paragraph{Selection procedure.}
+For each layer, record the probabilities for the last $W$ causal queries during prefill. Average over queries, remove the final key and divide each head row by its remaining sum. The following procedure takes that matrix and an aligned prefix. In the code, a stable descending sort resolves ties in favor of lower page indices.
+\begin{enumerate}
+\item Compute each head's residual outside positions 0 through 3. Normalize it and calculate its order-two entropy using Equation~\eqref{eq:pool}.
+\item Reshape the head dimension into $G$ consecutive groups of $r$ siblings. Within each group normalize the negative entropies by a softmax with temperature 0.5. Form a weighted sum of the original rows.
+\item Reshape each pooled row to $M$ pages of 16 positions. Reduce by maximum within each page and keep the $K$ highest ranked pages.
+\item Gather keys and values at the selected positions in original order. Append future keys and values with their uncompressed positional indices.
+\end{enumerate}
+For an available attention summary, the reduction and pooling cost $O(H_Q T)$ per layer. The reference sort adds $O(GM\log M)$, and the gather copies $2GKBd$ elements. These counts exclude producing attention probabilities. The hook implementation projects additional queries and keys, which contributes to the timing cost.
+
+\paragraph{Sampling and scoring.}
+We use the LongBench v1 archive at revision \texttt{5e628be450b7e67fb7ae\allowbreak 6e201bd6d8f7056f7672}. The task-specific shuffle uses Python's random generator seeded with the string \texttt{page-entrokv-longbench-v1-42-} followed by the dataset task identifier. A five-example pilot was extended with 15 unused indices from the same shuffle. The resulting 20 examples per task form one cohort. The later validation uses \texttt{independent-validation-v1-} followed by the task identifier after exclusions. The supplementary score table contains the selected source indices.
+
+We use QA token F1 for NarrativeQA, Qasper, MultiFieldQA-en, HotpotQA, MuSiQue and TriviaQA. We use ROUGE-L for GovReport, QMSum, Multi-News and SAMSum, classification for TREC, numerical matching for PassageCount and PassageRetrieval-en, and code similarity for LCC and RepoBench-P. Each score is 100 times the best metric over reference answers. TREC, TriviaQA and SAMSum use the first output line. These three tasks and the two code tasks omit the chat wrapper. Generation limits are 512 tokens for the three long summarization tasks, 128 for SAMSum, Qasper and NarrativeQA, 64 for TREC, MultiFieldQA-en and both code tasks, and 32 elsewhere. This is a subset evaluation with model-specific formatting.
+
+\paragraph{Interpretation of storage and timing.}
+In the largest batch, Qwen2.5-7B uses 28 layers, four KV groups and head dimension 128. With two bytes per element the full cache occupies $4\cdot28\cdot4\cdot128\cdot4\cdot(32160+1)$ bytes. Replacing 32,160 by $402\cdot16$ gives the compact payload. Both counts include the uncompressed final query. Decoding adds the same number of positions to both caches. The supplementary measurements report allocated memory and actual storage sizes separately. They contain 36 timed trials, each observed at four checkpoints.
+
+\paragraph{Scope of the evidence.}
+The studies were staged. Early pilot observations informed the later comparisons, and the final sample remains small. The data do not support a completed native serving study, a 128K retrieval guarantee, or an exhaustive comparison to other compression systems. The accompanying tables retain the full set of tested budgets and report failed controls alongside successful ones.
+
+\section{Additional checks}\label{app:checks}
+\paragraph{Finite checks of the bounds.}
+We enumerated all 21,376 unordered families of $r=2,3,4$ equal-size nonempty sets on universes of size one through six, allowing repeated sets. For each family we computed the union directly, built a maximum-weight spanning tree by adding a largest edge crossing from visited to unvisited vertices, and checked all inequalities in Equation~\eqref{eq:union}. We also enumerated all histograms of eight mass units on six positions split into three pages of size two. For every quota, each position with mass strictly above $1/(K+1)$ lay on a selected page. These checks exercise the implementations on finite inputs. The proofs establish the general results.
+
+\paragraph{Ablating the ranking rule.}
+We evaluated the same 18 passcode prompts per model at four budgets on L40S. We crossed lengths 4,096 and 8,192 with three depths (25, 50 and 75\%) and seeds 2, 3 and 4. Raw uses entropy before removing the initial sink positions. Page mean keeps the entropy weights but replaces the maximum within a page by an average. Mean and Max instead change how siblings are pooled. The streaming control keeps early and recent positions. Full KV succeeded on all 18 prompts for each model.
+
+\begin{table}[ht]
+\centering
+\caption{Correct passcodes out of 18 per row. Each budget reuses the same examples.}
+\label{tab:ablate}
+\small
+\begin{tabular}{llrrrrrr}
+\toprule
+Qwen2.5 & Target & \pe{} & Raw & Page mean & Mean & Max & Streaming\\
+\midrule
+1.5B & 10\% &13&14&13&13&13&0\\
+     & 20\% &14&15&16&17&16&0\\
+     & 30\% &17&17&18&17&17&6\\
+     & 50\% &18&18&18&18&18&6\\
+\midrule
+7B & 10\% &18&18&18&18&18&0\\
+   & 20\% &18&18&18&18&18&0\\
+   & 30\% &18&18&18&18&18&6\\
+   & 50\% &18&18&18&18&18&6\\
+\bottomrule
+\end{tabular}
+\end{table}
+The larger model provides no separation among content-based policies in Table~\ref{tab:ablate}. For the smaller model, averaging scores within a page recovered two more codes than taking their maximum at 20\%. Thus even in a task built around a localized target, these results do not establish that a page maximum is preferable.
+\end{document}
