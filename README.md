@@ -2,31 +2,82 @@
 
 Hardware-aligned, entropy-weighted KV-cache eviction under grouped-query attention (GQA).
 
-This repository contains a single canonical copy of the reference PyTorch module, the TMLR manuscript source, the evaluation and Modal scripts, and all logged results with no duplicate code, stub baselines, or superseded pilot logs.
+This repository is organized as a clean, zero-duplication artifact for reviewers: one canonical copy of the reference module, manuscript source, analysis/experiment/Modal scripts, logged outputs, and generated figure.
 
 ## Repository layout
 
-- `page_entrokv/` — Minimal importable PyTorch reference module (`PageEntroKVGroupPooler` in `core.py`, `largest_remainder_quotas` in `allocator.py`).
-- `paper/` — Canonical TMLR manuscript source (`Page-EntroKV.tex`, `tmlr.sty`).
-- `supplement/` — Self-contained review supplement (scripts, logged data, and figure):
-  - `check_bounds.py` — Finite consistency checks for Theorem 1, sink isolation, and group-row invariants (CPU only, no model weights required).
-  - `analyse.py` — Reproduces `contrasts.csv` and `tradeoffs.pdf` from the logged CSV/JSON files (CPU only, no model weights required).
-  - `code/` — Canonical experiment, LongBench, needle, mechanism, ablation, baseline, and Modal runner scripts (single copy of `page_entrokv_phase1.py`).
-  - `*.csv`, `*.json` — Logged evaluation results (`scores.csv`, `controls.csv`, `contrasts.csv`, `pilot.csv`, `ablation-*.json`, `hard-*.json`, `mechanism-*.json`, `timing-*.json`, `*-group_rows.csv`, `*-prompt_rows.csv`).
-  - `tradeoffs.pdf` — Generated plot matching the manuscript.
+```text
+PageEntro-KV/
+├── README.md
+├── requirements.txt
+├── page_entrokv/                 # Minimal importable PyTorch reference module
+│   ├── __init__.py
+│   ├── allocator.py              # Largest-remainder per-layer page quotas
+│   └── core.py                   # PageEntroKVGroupPooler (log-space Renyi, stable top-K)
+├── paper/                        # Canonical TMLR manuscript source
+│   ├── Page-EntroKV.tex
+│   └── tmlr.sty
+├── code/
+│   ├── analysis/                 # CPU-only verification & reproduction scripts
+│   │   ├── check_bounds.py       # Theorem 1–3 & group-row invariant checks
+│   │   └── analyse.py            # Reproduces contrasts.csv and tradeoffs.pdf
+│   ├── experiments/              # Core evaluation & benchmark scripts
+│   │   ├── page_entrokv_phase1.py
+│   │   ├── page_entrokv_ablation.py
+│   │   ├── baseline_phase8.py
+│   │   ├── longbench_phase5.py
+│   │   ├── longbench_official_metrics.py
+│   │   ├── longbench_prompts.json
+│   │   ├── longbench_maxlen.json
+│   │   ├── longbench_LICENSE.txt
+│   │   ├── needle_phase6.py
+│   │   └── mechanism_phase7.py
+│   └── modal/                    # Modal GPU runner scripts
+│       ├── modal_ablation.py
+│       ├── modal_baselines.py
+│       ├── modal_budget.py
+│       ├── modal_context.py
+│       ├── modal_followup.py
+│       ├── modal_longbench.py
+│       ├── modal_mechanism.py
+│       ├── modal_parallel.py
+│       ├── modal_scaling.py
+│       └── modal_validation.py
+├── logs/
+│   ├── longbench/                # scores.csv, controls.csv, contrasts.csv, pilot.csv
+│   ├── structural/               # qwen15b-long & qwen7b group/prompt rows, native 16k-32k, yarn 64k/128k
+│   ├── ablations/                # ablation-*.json, hard-*.json, mechanism-{needle,sink}.json
+│   └── timing/                   # timing-16384.json, timing-32160.json
+└── figures/
+    └── tradeoffs.pdf             # Generated from logs/ via code/analysis/analyse.py
+```
 
 ## Quick reproduction (CPU only)
 
+Both analysis scripts resolve `logs/` and `figures/` relative to the repository root, so they can be run from anywhere without model weights, credentials, Modal, or GPU access:
+
 ```bash
 python -m pip install numpy matplotlib
-cd supplement
-python check_bounds.py
-python analyse.py
+python code/analysis/check_bounds.py
+python code/analysis/analyse.py
 ```
 
-Both scripts run locally without model weights, credentials, Modal, or GPU access. See `supplement/README.md` for full data descriptions.
+- `check_bounds.py` verifies Theorem 1 exhaustively on 21,376 unordered set families, checks all stored invariants in `logs/structural/*-group_rows.csv`, checks Theorems 2 and 3 numerically, and verifies page survival on all six-position histograms of eight mass units.
+- `analyse.py` regenerates `logs/longbench/contrasts.csv` and `figures/tradeoffs.pdf` from the logged data. Leave Python assertions enabled.
 
-## Using the reference module
+## Data guide (`logs/`)
+
+- **`logs/longbench/scores.csv`** — 5,100 scored method-example rows (0–100 scale) keyed by `(study, task, index, pct, method)`. These are repeated measurements across conditions, not 5,100 independent prompts.
+  - `budget`: 300 examples × 15 tasks × 13 conditions (20% and full controls from the original LongBench run; remaining budgets from the reference-decoder sweep).
+  - `baseline` and `sink`: 60 examples each drawn from the same cohort; compare methods within each study.
+- **`logs/longbench/controls.csv`** — Realized prefix fractions, token-input hashes, and stored output-string hashes for `budget` and `baseline` runs.
+- **`logs/longbench/contrasts.csv`** — Paired bootstrap contrast intervals generated by `analyse.py`.
+- **`logs/longbench/pilot.csv`** — 24-row pilot comparison (`E32` vs `E1`).
+- **`logs/structural/`** — Per-group UOR/Jaccard checks (`qwen15b-long-group_rows.csv`: 1,120 rows; `qwen7b-group_rows.csv`: 2,240 rows) and per-prompt retention/generation rows across Qwen 1.5B/7B, native 16k–32k, and YaRN 64k/128k contexts.
+- **`logs/ablations/`** — Ablation, hard-needle, and mechanism (needle & sink) JSON logs.
+- **`logs/timing/`** — Decode timing logs at 16,384 and 32,160 positions (`batch ∈ {1, 2, 4}`, `steps ∈ {64, 128, 256, 512}`).
+
+## Using the reference PyTorch module
 
 ```bash
 pip install -r requirements.txt
