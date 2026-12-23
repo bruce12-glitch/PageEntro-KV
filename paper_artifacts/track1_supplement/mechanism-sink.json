@@ -1,0 +1,151 @@
+{
+  "mode": "sink",
+  "hardware": "NVIDIA H200 [bfloat16]",
+  "records": 300,
+  "new_decodes": 120,
+  "scores": [
+    {
+      "task": "hotpotqa",
+      "context": 0,
+      "method": "full",
+      "n": 20,
+      "score": 64.66483516483517,
+      "payload_fraction": 1.0,
+      "engine_shared_fraction": 1.0
+    },
+    {
+      "task": "hotpotqa",
+      "context": 0,
+      "method": "max",
+      "n": 20,
+      "score": 64.35714285714286,
+      "payload_fraction": 0.19915306178273512,
+      "engine_shared_fraction": 0.9716808825731278
+    },
+    {
+      "task": "hotpotqa",
+      "context": 0,
+      "method": "mean",
+      "n": 20,
+      "score": 64.35714285714286,
+      "payload_fraction": 0.19915306178273512,
+      "engine_shared_fraction": 0.9629940181970597
+    },
+    {
+      "task": "hotpotqa",
+      "context": 0,
+      "method": "pageentro",
+      "n": 20,
+      "score": 64.35714285714286,
+      "payload_fraction": 0.19915306178273512,
+      "engine_shared_fraction": 0.979046443104744
+    },
+    {
+      "task": "hotpotqa",
+      "context": 0,
+      "method": "raw_entropy",
+      "n": 20,
+      "score": 64.66483516483517,
+      "payload_fraction": 0.19915306178273512,
+      "engine_shared_fraction": 0.9777279019355773
+    },
+    {
+      "task": "multifieldqa_en",
+      "context": 0,
+      "method": "full",
+      "n": 20,
+      "score": 50.580635753804685,
+      "payload_fraction": 1.0,
+      "engine_shared_fraction": 1.0
+    },
+    {
+      "task": "multifieldqa_en",
+      "context": 0,
+      "method": "max",
+      "n": 20,
+      "score": 48.65976440848517,
+      "payload_fraction": 0.19852081360668175,
+      "engine_shared_fraction": 0.9631077885627747
+    },
+    {
+      "task": "multifieldqa_en",
+      "context": 0,
+      "method": "mean",
+      "n": 20,
+      "score": 49.46601975147088,
+      "payload_fraction": 0.19852081360668175,
+      "engine_shared_fraction": 0.9546184539794922
+    },
+    {
+      "task": "multifieldqa_en",
+      "context": 0,
+      "method": "pageentro",
+      "n": 20,
+      "score": 48.2889435684172,
+      "payload_fraction": 0.19852081360668175,
+      "engine_shared_fraction": 0.9805687755346298
+    },
+    {
+      "task": "multifieldqa_en",
+      "context": 0,
+      "method": "raw_entropy",
+      "n": 20,
+      "score": 50.200842512927984,
+      "payload_fraction": 0.19852081360668175,
+      "engine_shared_fraction": 0.9772899776697159
+    },
+    {
+      "task": "qasper",
+      "context": 0,
+      "method": "full",
+      "n": 20,
+      "score": 53.06160143474763,
+      "payload_fraction": 1.0,
+      "engine_shared_fraction": 1.0
+    },
+    {
+      "task": "qasper",
+      "context": 0,
+      "method": "max",
+      "n": 20,
+      "score": 44.649035479756606,
+      "payload_fraction": 0.1980106970797221,
+      "engine_shared_fraction": 0.9664035826921463
+    },
+    {
+      "task": "qasper",
+      "context": 0,
+      "method": "mean",
+      "n": 20,
+      "score": 42.472438843610874,
+      "payload_fraction": 0.1980106970797221,
+      "engine_shared_fraction": 0.9548749655485154
+    },
+    {
+      "task": "qasper",
+      "context": 0,
+      "method": "pageentro",
+      "n": 20,
+      "score": 39.183827506408846,
+      "payload_fraction": 0.1980106970797221,
+      "engine_shared_fraction": 0.9809431254863739
+    },
+    {
+      "task": "qasper",
+      "context": 0,
+      "method": "raw_entropy",
+      "n": 20,
+      "score": 44.2820089751423,
+      "payload_fraction": 0.1980106970797221,
+      "engine_shared_fraction": 0.9760716170072555
+    }
+  ],
+  "sink_census": {
+    "n_sink": 14121.0,
+    "n_other": 32919.0,
+    "sink_raw_sum": 3551.432332657314,
+    "sink_iso_sum": 1774.74684401235,
+    "other_raw_sum": 3168.5676673426856,
+    "other_iso_sum": 4945.253155987652
+  }
+}

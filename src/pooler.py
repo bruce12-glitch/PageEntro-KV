@@ -1,4 +1,4 @@
-﻿import math
+import math
 import torch
 import torch.nn.functional as F
 from transformers.models.llama.modeling_llama import apply_rotary_pos_emb
@@ -14,17 +14,11 @@ def is_global_attention_layer(model_config, layer_idx: int) -> bool:
     return True
 
 
-@torch.inference_mode()
-def chunked_page_entrokv_score(
-    q_obs: torch.Tensor,    # [B, H_Q, W_obs, D]
-    k_cache: torch.Tensor,  # [B, H_KV, T, D]
-    keep_ratio: float,
-    block_size: int = 16,
-    tau_g: float = 0.5,
-    sink_size: int = 4,
+def _compute_obs_attention(
+    q_obs: torch.Tensor,
+    k_cache: torch.Tensor,
     chunk_q: int = 64,
-    var_eps: float = 1e-4,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> torch.Tensor:
     Bsz, H_Q, W_obs, D = q_obs.shape
     _, H_KV, T, _ = k_cache.shape
     r = H_Q // H_KV
@@ -45,33 +39,117 @@ def chunked_page_entrokv_score(
         probs = F.softmax(logits, dim=-1, dtype=torch.float32)
         attn_accum += probs.sum(dim=3)
 
-    attn = attn_accum / float(W_obs)
+    return attn_accum / float(W_obs)
 
-    attn_ns = attn.clone()
-    attn_ns[..., :min(sink_size, T)] = 0.0
-    denom = attn_ns.sum(dim=-1, keepdim=True).clamp(min=1e-12)
-    attn_ns = attn_ns / denom
-    h2_sink = -torch.log((attn_ns * attn_ns).sum(dim=-1) + 1e-12)
 
-    weights = F.softmax(-h2_sink / tau_g, dim=-1).unsqueeze(-1)
-    pooled = (weights * attn).sum(dim=2)
-    if r > 1:
-        low_var = h2_sink.var(dim=-1, unbiased=False) < var_eps
-        if low_var.any():
-            max_pooled = attn.max(dim=2).values
-            pooled = torch.where(low_var.unsqueeze(-1), max_pooled, pooled)
-
+def _pooled_to_keep_mask(
+    pooled: torch.Tensor,
+    T: int,
+    keep_ratio: float,
+    block_size: int = 16,
+) -> torch.Tensor:
+    Bsz, H_KV, _ = pooled.shape
     n_blocks = math.ceil(T / block_size)
-    pad = n_blocks * block_size - T
+    rem = T % block_size
+    pad = (block_size - rem) % block_size
     if pad > 0:
         pooled = F.pad(pooled, (0, pad), value=0.0)
     page_scores = pooled.view(Bsz, H_KV, n_blocks, block_size).max(dim=-1).values
 
     k_blocks = max(1, min(n_blocks, int(math.floor(keep_ratio * n_blocks))))
-    topk_idx = torch.topk(page_scores, k=k_blocks, dim=-1, sorted=False).indices
     keep_mask = torch.zeros_like(page_scores, dtype=torch.bool)
-    keep_mask.scatter_(-1, topk_idx, True)
-    return keep_mask, h2_sink
+    if k_blocks >= n_blocks:
+        keep_mask.fill_(True)
+    elif rem > 0:
+        keep_mask[..., -1] = True
+        if k_blocks > 1:
+            topk_idx = torch.topk(page_scores[..., :-1], k=k_blocks - 1, dim=-1, sorted=False).indices
+            keep_mask[..., :-1].scatter_(-1, topk_idx, True)
+    else:
+        topk_idx = torch.topk(page_scores, k=k_blocks, dim=-1, sorted=False).indices
+        keep_mask.scatter_(-1, topk_idx, True)
+    return keep_mask
+
+
+def _pool_from_attn(
+    attn: torch.Tensor,
+    method: str,
+    tau_g: float = 0.5,
+    sink_size: int = 4,
+    var_eps: float = 1e-4,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    _, _, r, T = attn.shape
+    if method == "mean":
+        h2 = -torch.log((attn * attn).sum(dim=-1) + 1e-12)
+        return attn.mean(dim=2), h2
+    if method == "max":
+        h2 = -torch.log((attn * attn).sum(dim=-1) + 1e-12)
+        return attn.max(dim=2).values, h2
+
+    isolate_sink = (method == "page_entrokv")
+    if isolate_sink and sink_size > 0:
+        attn_ent = attn.clone()
+        attn_ent[..., :min(sink_size, T)] = 0.0
+        denom = attn_ent.sum(dim=-1, keepdim=True).clamp(min=1e-12)
+        attn_ent = attn_ent / denom
+    else:
+        attn_ent = attn
+    h2 = -torch.log((attn_ent * attn_ent).sum(dim=-1) + 1e-12)
+
+    weights = F.softmax(-h2 / tau_g, dim=-1).unsqueeze(-1)
+    pooled = (weights * attn).sum(dim=2)
+    if r > 1:
+        low_var = h2.var(dim=-1, unbiased=False) < var_eps
+        if low_var.any():
+            max_pooled = attn.max(dim=2).values
+            pooled = torch.where(low_var.unsqueeze(-1), max_pooled, pooled)
+    return pooled, h2
+
+
+@torch.inference_mode()
+def chunked_page_entrokv_score(
+    q_obs: torch.Tensor,    # [B, H_Q, W_obs, D]
+    k_cache: torch.Tensor,  # [B, H_KV, T, D]
+    keep_ratio: float,
+    block_size: int = 16,
+    tau_g: float = 0.5,
+    sink_size: int = 4,
+    chunk_q: int = 64,
+    var_eps: float = 1e-4,
+    isolate_sink: bool = True,
+    pooling: str = "entropy",
+) -> tuple[torch.Tensor, torch.Tensor]:
+    T = k_cache.shape[2]
+    attn = _compute_obs_attention(q_obs, k_cache, chunk_q=chunk_q)
+    if pooling in {"mean", "max"}:
+        method = pooling
+    else:
+        method = "page_entrokv" if isolate_sink else "raw_entrokv"
+    pooled, h2 = _pool_from_attn(attn, method, tau_g=tau_g, sink_size=sink_size, var_eps=var_eps)
+    keep_mask = _pooled_to_keep_mask(pooled, T, keep_ratio, block_size=block_size)
+    return keep_mask, h2
+
+
+@torch.inference_mode()
+def chunked_multi_method_masks(
+    q_obs: torch.Tensor,
+    k_cache: torch.Tensor,
+    keep_ratio: float,
+    methods: list[str],
+    block_size: int = 16,
+    tau_g: float = 0.5,
+    sink_size: int = 4,
+    chunk_q: int = 64,
+    var_eps: float = 1e-4,
+) -> dict[str, torch.Tensor]:
+    """Computes obs attention once and returns keep_mask per method."""
+    T = k_cache.shape[2]
+    attn = _compute_obs_attention(q_obs, k_cache, chunk_q=chunk_q)
+    masks = {}
+    for m in methods:
+        pooled, _ = _pool_from_attn(attn, m, tau_g=tau_g, sink_size=sink_size, var_eps=var_eps)
+        masks[m] = _pooled_to_keep_mask(pooled, T, keep_ratio, block_size=block_size)
+    return masks
 
 
 class PrefillQueryObserver:
