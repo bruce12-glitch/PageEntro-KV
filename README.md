@@ -2,7 +2,7 @@
 
 Hardware-aligned, entropy-weighted KV-cache eviction under grouped-query attention (GQA).
 
-This repository is organized as a clean, zero-duplication artifact for reviewers: one canonical copy of the reference module, manuscript source, analysis/experiment/Modal scripts, logged outputs, and generated figure.
+Application : https://github.com/bruce12-glitch/Powered-EntroKV-
 
 ## Repository layout
 
