@@ -1,0 +1,37 @@
+% EXACT EDIT INSTRUCTIONS — apply to newest JSC v2 source once it is supplied.
+% PDF proof is a visual edit, not a source rebuild. Do not replace latest source with older .tex.
+
+% Figure 1(c): separate diagonal mark into two segments, with a gap for the
+% page number 3. The proof preserves the number, outline and omission meaning.
+
+% Figure 2 caption (append):
+% Panel (a) shows only the last-row series for Qwen; its 32-row mean UOR
+% (2.078$\times$) is reported in Table~\ref{<actual Table 2 label>}.
+
+% Figure 3: replace with fig3_corrected.pdf only after Path A; for legacy proof
+% use fig3_legacy_sensitivity_padded.pdf. Padded left axis and bbox_inches="tight".
+% Table 2: remove the standalone r column (including its tabular spec and
+% the associated vertical cells 6, 7, and 4). The (G,r) column retains all r values.
+% Table 11: use \textemdash{} for both missing Ada cells; append to caption:
+% The validation runner restricts Ada-SnapKV to Qwen2.
+% Table 14: use \textemdash{} for the absent Observed count in the last row.
+% Tables 10 & 12: use \texttt{gov\_report}, \texttt{multi\_news},
+% \texttt{multifieldqa\_en}, \texttt{passage\_count}, \texttt{passage\_retrieval\_en},
+% and \texttt{lcc}. Preserve bold numbers and asterisks.
+% Table 6, Table 7 and Ref. 7 already display corrected punctuation in v2:
+% Qwen2.5-7B, 65,536; 16,384; arXiv:2610.03135.
+
+% Appendix A (sampling/scoring audit):
+Two NarrativeQA question IDs (\texttt{7efd1cc4\ldots} and
+\texttt{67933dc1\ldots}) share a recorded input hash in each of the three runs,
+accounting for the 299 distinct hashes among 300 question IDs.
+
+% Section 4.3 (legacy result as verified before clean rerun):
+Qwen's independent-mean score is 48.91 at the 16,384-token cap (Table~10)
+and 41.83 in the original 8,192-token run (Tables~4 and~12);
+177 of the 300 prompts reach the shorter cap, consistent with context loss
+contributing to the gap.
+% After clean rerun: replace the 41.83 value and qualify the changed 15-task
+% score. Reaching the cap does not prove that all 177 were strictly truncated.
+% Keep Limitation 2 and Limitation 5 until actual clean rerun and release.
+% Review all cross-references, metrics, abstract and claims after Path A.

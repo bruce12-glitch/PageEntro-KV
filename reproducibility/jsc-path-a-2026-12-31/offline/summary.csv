@@ -1,0 +1,13 @@
+model,sample,items,contrast,difference,lower_95,upper_95
+Qwen2.5-7B,All 15,300,Mean,-1.273519,-2.405039,-0.311385
+Qwen2.5-7B,All 15,300,Entropy,-0.185380,-1.445860,1.032194
+Qwen2.5-7B,All 15,300,Interaction,1.088139,-0.501314,2.966209
+Qwen2.5-7B,Without TREC and LCC,260,Mean,-0.819445,-1.679313,-0.050747
+Qwen2.5-7B,Without TREC and LCC,260,Entropy,0.051484,-0.760777,0.835302
+Qwen2.5-7B,Without TREC and LCC,260,Interaction,0.870930,-0.167407,1.969064
+Llama-3.1-8B,All 15,300,Mean,0.338935,-0.538175,1.312931
+Llama-3.1-8B,All 15,300,Entropy,-0.379099,-1.474502,0.623987
+Llama-3.1-8B,All 15,300,Interaction,-0.718034,-1.897594,0.332408
+Llama-3.1-8B,Without TREC and LCC,260,Mean,0.221848,-0.668000,1.227659
+Llama-3.1-8B,Without TREC and LCC,260,Entropy,0.070270,-0.696373,0.863238
+Llama-3.1-8B,Without TREC and LCC,260,Interaction,-0.151578,-1.177543,0.811724
