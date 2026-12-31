@@ -22,28 +22,31 @@ def plot(src,out, corrected=False):
     contrasts=["Mean","Entropy","Interaction"]
     labels=[f"{m}: {('Sharing, '+c.lower()) if c!='Interaction' else c}" for m in models for c in contrasts]
     colors=["#226c75","#993d14"]
-    fig,ax=plt.subplots(figsize=(6.15,1.75))
-    for j,m in enumerate(models):
-        for i,c in enumerate(contrasts):
-            y=5-j*3-i
-            for sample,off,col,mark in [("Without TREC and LCC",.12,colors[j],"o"),("Corrected 15" if corrected else "All 15",-.12,"#767676","s")]:
-                r=next(x for x in rows if x["model"]==m and x["contrast"]==c and x["sample"]==sample)
-                d,l,h=[float(r[k]) for k in ["difference","lower_95","upper_95"]]
-                ax.errorbar(d,y+off,xerr=[[d-l],[h-d]],fmt=mark,markersize=2.8,color=col,ecolor=col,capsize=1.6,elinewidth=.85)
-    ax.axvline(0,color="#777777",linewidth=.7,linestyle=":")
-    ax.set_yticks(range(5,-1,-1),labels=labels,fontsize=7.4)
-    ax.set_ylim(-.5,5.6)
-    ax.tick_params(axis="x",labelsize=7.5,pad=1)
-    ax.tick_params(axis="y",length=0,pad=5)
-    ax.set_xlabel("Paired score difference (points, 95% within-task bootstrap CI)",fontsize=7.5,labelpad=2)
-    ax.spines[["top","right","left"]].set_visible(False)
-    ax.legend(handles=[Line2D([0],[0],marker='o',color=colors[0],label="Qwen (13 tasks)",markersize=2.8),
-        Line2D([0],[0],marker='o',color=colors[1],label="Llama (13 tasks)",markersize=2.8),
-        Line2D([0],[0],marker='s',color="#767676",label="Corrected 15 tasks" if corrected else "Original 15 tasks",markersize=2.8)],
-        loc="lower right",fontsize=6.2,frameon=True,borderpad=.25,handlelength=1.5)
-    fig.subplots_adjust(left=.36,right=.98,bottom=.24,top=.98)
-    fig.savefig(out,bbox_inches="tight",pad_inches=.065)
-    plt.close(fig)
+    with matplotlib.rc_context({'font.family':'serif','font.serif':['STIXGeneral','DejaVu Serif'],'mathtext.fontset':'stix','pdf.fonttype':42}):
+        fig,ax=plt.subplots(figsize=(6.35,2.12))
+        ax.axhline(2.5,color='#d5dadd',linewidth=.65,zorder=0)
+        for j,m in enumerate(models):
+            for i,c in enumerate(contrasts):
+                y=5-j*3-i
+                for sample,off,col,mark in [('Without TREC and LCC',.13,colors[j],'o'),('Corrected 15' if corrected else 'All 15',-.13,'#767676','s')]:
+                    r=next(x for x in rows if x['model']==m and x['contrast']==c and x['sample']==sample)
+                    d,l,h=[float(r[k]) for k in ['difference','lower_95','upper_95']]
+                    ax.errorbar(d,y+off,xerr=[[d-l],[h-d]],fmt=mark,markersize=3.1,color=col,ecolor=col,capsize=2,elinewidth=.95,zorder=3)
+        ax.axvline(0,color='#999999',linewidth=.75,linestyle=':',zorder=1)
+        ax.set_yticks(range(5,-1,-1),labels=labels,fontsize=8.5)
+        ax.set_ylim(-.52,5.6)
+        ax.tick_params(axis='x',labelsize=8.3,pad=2)
+        ax.tick_params(axis='y',length=0,pad=5)
+        ax.set_xlabel('Paired score difference (points, 95% within-task bootstrap CI)',fontsize=8.2,labelpad=3)
+        ax.spines[['top','right','left']].set_visible(False)
+        ax.spines['bottom'].set_color('#777777')
+        fig.legend(handles=[Line2D([0],[0],marker='o',color=colors[0],label='Qwen (13 tasks)',markersize=3),
+            Line2D([0],[0],marker='o',color=colors[1],label='Llama (13 tasks)',markersize=3),
+            Line2D([0],[0],marker='s',color='#767676',label='Re-scored 15 tasks' if corrected else 'Original 15 tasks',markersize=3)],
+            loc='lower center',bbox_to_anchor=(.57,.015),ncol=3,fontsize=8,frameon=False,handlelength=1.4,columnspacing=1.5)
+        fig.subplots_adjust(left=.36,right=.98,bottom=.30,top=.98)
+        fig.savefig(out,bbox_inches='tight',pad_inches=.08)
+        plt.close(fig)
 def main():
     out=BASE/"PageEntroKV_JSC_v2_revised-proof.pdf"
     fig=BASE/"fig3_legacy_sensitivity_padded.pdf"
